@@ -1,329 +1,411 @@
+==========================================================================
+   MESTO. — Антикафе-коворкинг в Санкт-Петербурге
+   Клиентская логика: шапка, мобильное меню, анимации, модалки, валидация.
+   Вынесено из index.html для кэширования и поддерживаемости.
+   ========================================================================== */
+document.addEventListener('DOMContentLoaded', () => {
+  /* ------------------------------------------------------------------------
+     ДОСТУПНОСТЬ: БАЗОВЫЕ ССЫЛКИ И УТИЛИТЫ ФОКУСА
+     ------------------------------------------------------------------------ */
+  const headerEl = document.getElementById('site-header');
+  const mainEl = document.getElementById('main-content');
+  const footerEl = document.querySelector('.site-footer');
+  const pageRegions = [headerEl, mainEl, footerEl];
 
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TaskNote — Мои задачи</title>
+  // Контейнер, внутри которого удерживается фокус (focus trap)
+  let activeTrap = null;
 
-<style>
-* {
-    box-sizing: border-box;
-}
+  // Делает фоновые регионы инертными, пока открыто модальное окно
+  function setPageInert(state) {
+    pageRegions.forEach(el => {
+      if (el) el.inert = state;
+    });
+  }
 
-body {
-    margin: 0;
-    font-family: Arial, sans-serif;
-    background: #f3f4f6;
-    color: #333;
-}
+  // Возвращает список фокусируемых элементов внутри контейнера
+  function getFocusable(container) {
+    return Array.from(container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+      'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(el => el.offsetParent !== null);
+  }
 
-.container {
-    max-width: 700px;
-    margin: 40px auto;
-    padding: 20px;
-}
+  // Удерживает Tab / Shift+Tab внутри контейнера
+  function trapFocus(container, e) {
+    if (e.key !== 'Tab') return;
 
-h1 {
-    text-align: center;
-    color: #333;
-}
+    const focusable = getFocusable(container);
+    if (!focusable.length) return;
 
-.subtitle {
-    text-align: center;
-    color: #777;
-    margin-bottom: 30px;
-}
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
 
-.form {
-    background: white;
-    padding: 20px;
-    border-radius: 12px;
-    box-shadow: 0 3px 10px #00000010;
-}
-
-input, select, textarea {
-    width: 100%;
-    padding: 12px;
-    margin-bottom: 12px;
-    border: 1px solid #ddd;
-    border-radius: 7px;
-    font-size: 15px;
-}
-
-textarea {
-    resize: vertical;
-    min-height: 70px;
-}
-
-button {
-    border: none;
-    padding: 12px 18px;
-    border-radius: 7px;
-    cursor: pointer;
-    font-size: 14px;
-}
-
-.add-btn {
-    width: 100%;
-    background: #4f70d8;
-    color: white;
-}
-
-.add-btn:hover {
-    background: #3658bd;
-}
-
-.filters {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin: 25px 0;
-}
-
-.filters button {
-    background: white;
-    border: 1px solid #ddd;
-}
-
-.filters button:hover {
-    background: #e5eaff;
-}
-
-.task {
-    background: white;
-    padding: 16px;
-    margin-bottom: 12px;
-    border-radius: 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    box-shadow: 0 2px 6px #00000008;
-}
-
-.task.done .task-title {
-    text-decoration: line-through;
-    color: #999;
-}
-
-.task-info {
-    flex: 1;
-    overflow-wrap: anywhere;
-}
-
-.task-title {
-    font-weight: bold;
-    margin-bottom: 7px;
-}
-
-.task-description {
-    color: #777;
-    font-size: 14px;
-    margin-bottom: 7px;
-}
-
-.task-category {
-    font-size: 12px;
-    color: #4f70d8;
-}
-
-.task-date {
-    font-size: 12px;
-    color: #888;
-    margin-top: 5px;
-}
-
-.delete-btn {
-    background: #ffe5e5;
-    color: #d33;
-}
-
-.complete-btn {
-    background: #e4f6e9;
-    color: #258344;
-}
-
-.empty {
-    text-align: center;
-    color: #999;
-    margin-top: 30px;
-}
-
-@media (max-width: 500px) {
-    .container {
-        margin: 15px auto;
-        padding: 12px;
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
     }
-}
-</style>
-</head>
+  }
 
-<body>
+  document.addEventListener('keydown', (e) => {
+    if (activeTrap) trapFocus(activeTrap, e);
+  });
 
-<div class="container">
+  /* ------------------------------------------------------------------------
+     1. ЛИПКАЯ ШАПКА И МОБИЛЬНОЕ БУРГЕР-МЕНЮ
+     ------------------------------------------------------------------------ */
+  const burgerBtn = document.getElementById('burger-btn');
+  const mobileDrawer = document.getElementById('mobile-drawer');
+  const mobileLinks = mobileDrawer.querySelectorAll('a, button');
 
-    <h1>TaskNote</h1>
-    <p class="subtitle">Твои задачи и заметки в одном месте</p>
+  // Тень у шапки при прокрутке
+  window.addEventListener('scroll', () => {
+    headerEl.classList.toggle('scrolled', window.scrollY > 20);
+  }, { passive: true });
 
-    <div class="form">
+  function toggleMobileMenu(forceState) {
+    const isOpen = typeof forceState === 'boolean'
+      ? forceState
+      : !mobileDrawer.classList.contains('open');
 
-        <input type="text" id="title"
-        placeholder="Название задачи">
+    mobileDrawer.classList.toggle('open', isOpen);
+    burgerBtn.setAttribute('aria-expanded', String(isOpen));
+    burgerBtn.setAttribute('aria-label', isOpen ? 'Закрыть меню навигации' : 'Открыть меню навигации');
 
-        <textarea id="description"
-        placeholder="Описание или заметка..."></textarea>
+    // Удерживаем фокус внутри открытого мобильного меню
+    if (isOpen) {
+      activeTrap = mobileDrawer;
+      setTimeout(() => {
+        const firstLink = mobileDrawer.querySelector('a, button');
+        if (firstLink) firstLink.focus();
+      }, 60);
+    } else if (activeTrap === mobileDrawer) {
+      activeTrap = null;
+    }
+  }
 
-        <select id="category">
-            <option value="Учёба">Учёба</option>
-            <option value="Работа">Работа</option>
-            <option value="Личное">Личное</option>
-        </select>
+  burgerBtn.addEventListener('click', () => toggleMobileMenu());
 
-        <input type="date" id="date">
+  // Закрываем мобильное меню при клике на любой пункт
+  mobileLinks.forEach(item => {
+    item.addEventListener('click', () => toggleMobileMenu(false));
+  });
 
-        <button class="add-btn" onclick="addTask()">
-            + Добавить задачу
-        </button>
+  /* ------------------------------------------------------------------------
+     2. ПЛАВНАЯ АНИМАЦИЯ ПОЯВЛЕНИЯ БЛОКОВ (IntersectionObserver)
+     ------------------------------------------------------------------------ */
+  const revealElements = document.querySelectorAll('.reveal');
 
-    </div>
+  if ('IntersectionObserver' in window) {
+    const revealObserver = new IntersectionObserver((entries, observer) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, {
+      threshold: 0.12,
+      rootMargin: '0px 0px -40px 0px'
+    });
 
-    <div class="filters">
-        <button onclick="filterTasks('Все')">Все</button>
-        <button onclick="filterTasks('Учёба')">Учёба</button>
-        <button onclick="filterTasks('Работа')">Работа</button>
-        <button onclick="filterTasks('Личное')">Личное</button>
-    </div>
+    revealElements.forEach(el => revealObserver.observe(el));
+  } else {
+    // Фолбэк для старых браузеров
+    revealElements.forEach(el => el.classList.add('is-visible'));
+  }
 
-    <div id="taskList"></div>
+  /* ------------------------------------------------------------------------
+     3. МОДАЛЬНОЕ ОКНО БРОНИРОВАНИЯ И ВАЛИДАЦИЯ ФОРМЫ
+     ------------------------------------------------------------------------ */
+  const bookingModal = document.getElementById('booking-modal');
+  const openBookingBtns = document.querySelectorAll('[data-open-booking]');
+  const closeBookingBtn = document.getElementById('close-booking-btn');
+  const resetBookingBtn = document.getElementById('reset-booking-btn');
 
-</div>
+  const bookingForm = document.getElementById('booking-form');
+  const formView = document.getElementById('booking-form-view');
+  const successView = document.getElementById('booking-success-view');
+  const bookingSummary = document.getElementById('booking-summary');
 
-<script>
+  const nameInput = document.getElementById('guest-name');
+  const phoneInput = document.getElementById('guest-phone');
+  const dateInput = document.getElementById('visit-date');
+  const tariffSelect = document.getElementById('tariff-select');
 
-let tasks = JSON.parse(localStorage.getItem("tasks")) || [];
-let currentFilter = "Все";
+  let lastFocusedElement = null;
 
-function saveTasks() {
-    localStorage.setItem("tasks", JSON.stringify(tasks));
-}
+  // Устанавливаем минимальную дату в календаре — сегодня
+  function getTodayISO() {
+    const now = new Date();
+    const offset = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offset).toISOString().split('T')[0];
+  }
 
-function addTask() {
+  const todayISO = getTodayISO();
+  dateInput.min = todayISO;
+  dateInput.value = todayISO;
 
-    const title = document.getElementById("title").value.trim();
-    const description = document.getElementById("description").value.trim();
-    const category = document.getElementById("category").value;
-    const date = document.getElementById("date").value;
+  // Открытие модального окна с опциональным предвыбором тарифа
+  function openBookingModal(selectedTariff) {
+    lastFocusedElement = document.activeElement;
 
-    if (title === "") {
-        alert("Введите название задачи!");
-        return;
+    // Закрываем лайтбокс или мобильное меню, если они открыты
+    closeLightbox();
+    toggleMobileMenu(false);
+
+    // Сброс к форме, если ранее была отправлена заявка
+    formView.style.display = 'block';
+    successView.classList.remove('visible');
+
+    if (selectedTariff) {
+      tariffSelect.value = selectedTariff;
     }
 
-    const task = {
-        id: Date.now(),
-        title: title,
-        description: description,
-        category: category,
-        date: date,
-        done: false
+    bookingModal.classList.add('open');
+    document.body.style.overflow = 'hidden';
+
+    // Фоновые регионы становятся инертными, фокус удерживается в модалке
+    setPageInert(true);
+    activeTrap = bookingModal.querySelector('.modal-dialog');
+
+    // Переводим фокус на первое поле для доступности
+    setTimeout(() => nameInput.focus(), 60);
+  }
+
+  function closeBookingModal() {
+    bookingModal.classList.remove('open');
+    document.body.style.overflow = '';
+
+    if (activeTrap === bookingModal.querySelector('.modal-dialog')) {
+      activeTrap = null;
+    }
+    setPageInert(false);
+
+    if (lastFocusedElement) {
+      lastFocusedElement.focus();
+    }
+  }
+
+  openBookingBtns.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      const tariff = btn.getAttribute('data-tariff');
+      openBookingModal(tariff);
+    });
+  });
+
+  closeBookingBtn.addEventListener('click', closeBookingModal);
+  resetBookingBtn.addEventListener('click', () => {
+    bookingForm.reset();
+    dateInput.value = todayISO;
+    closeBookingModal();
+  });
+
+  // Закрытие по клику на затемнённый фон
+  bookingModal.addEventListener('click', (e) => {
+    if (e.target === bookingModal) {
+      closeBookingModal();
+    }
+  });
+
+  // Удобное форматирование российского номера телефона при вводе
+  phoneInput.addEventListener('input', (e) => {
+    let digits = e.target.value.replace(/\D/g, '');
+    if (!digits) {
+      e.target.value = '';
+      return;
+    }
+    if (digits[0] === '8' || digits[0] === '7') {
+      digits = '7' + digits.slice(1);
+    } else {
+      digits = '7' + digits;
+    }
+    digits = digits.slice(0, 11);
+
+    let formatted = '+7';
+    if (digits.length > 1) formatted += ' (' + digits.slice(1, 4);
+    if (digits.length >= 4) formatted += ') ' + digits.slice(4, 7);
+    if (digits.length >= 7) formatted += '-' + digits.slice(7, 9);
+    if (digits.length >= 9) formatted += '-' + digits.slice(9, 11);
+
+    e.target.value = formatted;
+    clearFieldError(phoneInput, 'error-phone');
+  });
+
+  // Вспомогательные функции валидации
+  function setFieldError(input, errorId, isValid) {
+    const errorEl = document.getElementById(errorId);
+    input.classList.toggle('invalid', !isValid);
+    input.setAttribute('aria-invalid', String(!isValid));
+    errorEl.classList.toggle('visible', !isValid);
+    return isValid;
+  }
+
+  function clearFieldError(input, errorId) {
+    setFieldError(input, errorId, true);
+  }
+
+  nameInput.addEventListener('input', () => clearFieldError(nameInput, 'error-name'));
+  dateInput.addEventListener('change', () => clearFieldError(dateInput, 'error-date'));
+
+  // Обработка отправки формы бронирования
+  bookingForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+
+    const nameVal = nameInput.value.trim();
+    const phoneDigits = phoneInput.value.replace(/\D/g, '');
+    const dateVal = dateInput.value;
+
+    const isNameValid = setFieldError(nameInput, 'error-name', nameVal.length >= 2);
+    const isPhoneValid = setFieldError(phoneInput, 'error-phone', phoneDigits.length >= 10);
+    const isDateValid = setFieldError(dateInput, 'error-date', Boolean(dateVal) && dateVal >= todayISO);
+
+    if (!isNameValid) {
+      nameInput.focus();
+      return;
+    }
+    if (!isPhoneValid) {
+      phoneInput.focus();
+      return;
+    }
+    if (!isDateValid) {
+      dateInput.focus();
+      return;
+    }
+
+    // Форматируем дату в привычный вид ДД.ММ.ГГГГ
+    const [year, month, day] = dateVal.split('-');
+    const readableDate = `${day}.${month}.${year}`;
+
+    bookingSummary.innerHTML = `
+      <div><strong>Имя:</strong> ${escapeHTML(nameVal)}</div>
+      <div><strong>Телефон:</strong> ${escapeHTML(phoneInput.value)}</div>
+      <div><strong>Дата визита:</strong> ${readableDate}</div>
+      <div><strong>Тариф:</strong> ${escapeHTML(tariffSelect.value)}</div>
+    `;
+
+    formView.style.display = 'none';
+    successView.classList.add('visible');
+    resetBookingBtn.focus();
+  });
+
+  function escapeHTML(str) {
+    const entityMap = {
+      '&': '\u0026amp;',
+      '<': '\u0026lt;',
+      '>': '\u0026gt;',
+      '"': '\u0026quot;',
+      "'": '\u0026#39;'
+    };
+    return str.replace(/[&<>"']/g, char => entityMap[char]);
+  }
+
+  /* ------------------------------------------------------------------------
+     4. ЛАЙТБОКС ДЛЯ ГАЛЕРЕИ ИНТЕРЬЕРА
+     ------------------------------------------------------------------------ */
+  const lightboxModal = document.getElementById('lightbox-modal');
+  const lightboxImg = document.getElementById('lightbox-img');
+  const lightboxCaption = document.getElementById('lightbox-caption');
+  const closeLightboxBtn = document.getElementById('close-lightbox-btn');
+  const galleryItems = document.querySelectorAll('.gallery-item');
+
+  function openLightbox(src, title) {
+    lastFocusedElement = document.activeElement;
+    lightboxImg.src = src;
+    lightboxImg.alt = title;
+    lightboxCaption.textContent = title;
+    lightboxModal.classList.add('open');
+    document.body.style.overflow = 'hidden';
+
+    setPageInert(true);
+    activeTrap = lightboxModal.querySelector('.modal-dialog');
+
+    setTimeout(() => closeLightboxBtn.focus(), 50);
+  }
+
+  function closeLightbox() {
+    if (!lightboxModal.classList.contains('open')) return;
+    lightboxModal.classList.remove('open');
+    document.body.style.overflow = '';
+    lightboxImg.src = '';
+
+    if (activeTrap === lightboxModal.querySelector('.modal-dialog')) {
+      activeTrap = null;
+    }
+    setPageInert(false);
+
+    if (lastFocusedElement) {
+      lastFocusedElement.focus();
+    }
+  }
+
+  galleryItems.forEach(item => {
+    const triggerLightbox = () => {
+      const src = item.getAttribute('data-lightbox-src');
+      const title = item.getAttribute('data-lightbox-title');
+      openLightbox(src, title);
     };
 
-    tasks.push(task);
-
-    saveTasks();
-    renderTasks();
-
-    document.getElementById("title").value = "";
-    document.getElementById("description").value = "";
-    document.getElementById("date").value = "";
-}
-
-function filterTasks(category) {
-    currentFilter = category;
-    renderTasks();
-}
-
-function completeTask(id) {
-    tasks = tasks.map(task =>
-        task.id === id
-            ? {...task, done: !task.done}
-            : task
-    );
-
-    saveTasks();
-    renderTasks();
-}
-
-function deleteTask(id) {
-    tasks = tasks.filter(task => task.id !== id);
-
-    saveTasks();
-    renderTasks();
-}
-
-function renderTasks() {
-
-    const list = document.getElementById("taskList");
-    list.innerHTML = "";
-
-    const filteredTasks = currentFilter === "Все"
-        ? tasks
-        : tasks.filter(task => task.category === currentFilter);
-
-    if (filteredTasks.length === 0) {
-        list.innerHTML = '<p class="empty">Пока нет задач</p>';
-        return;
-    }
-
-    filteredTasks.forEach(task => {
-
-        const item = document.createElement("div");
-        item.className = "task" + (task.done ? " done" : "");
-
-        const info = document.createElement("div");
-        info.className = "task-info";
-
-        const title = document.createElement("div");
-        title.className = "task-title";
-        title.textContent = task.title;
-
-        const description = document.createElement("div");
-        description.className = "task-description";
-        description.textContent = task.description;
-
-        const category = document.createElement("div");
-        category.className = "task-category";
-        category.textContent = task.category;
-
-        const date = document.createElement("div");
-        date.className = "task-date";
-        date.textContent = task.date
-            ? "Срок: " + task.date
-            : "";
-
-        info.append(title, description, category, date);
-
-        const complete = document.createElement("button");
-        complete.className = "complete-btn";
-        complete.textContent = task.done ? "↩" : "✓";
-        complete.title = "Изменить статус";
-        complete.onclick = () => completeTask(task.id);
-
-        const remove = document.createElement("button");
-        remove.className = "delete-btn";
-        remove.textContent = "✕";
-        remove.title = "Удалить задачу";
-        remove.onclick = () => deleteTask(task.id);
-
-        item.append(info, complete, remove);
-        list.appendChild(item);
+    item.addEventListener('click', triggerLightbox);
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        triggerLightbox();
+      }
     });
-}
+  });
 
-renderTasks();
+  closeLightboxBtn.addEventListener('click', closeLightbox);
+  lightboxModal.addEventListener('click', (e) => {
+    if (e.target === lightboxModal) {
+      closeLightbox();
+    }
+  });
 
-</script>
+  /* ------------------------------------------------------------------------
+     5. ГЛОБАЛЬНАЯ ОБРАБОТКА КЛАВИШИ ESCAPE И ДЕМО-ССЫЛОК
+     ------------------------------------------------------------------------ */
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (bookingModal.classList.contains('open')) closeBookingModal();
+      if (lightboxModal.classList.contains('open')) closeLightbox();
+      if (mobileDrawer.classList.contains('open')) toggleMobileMenu(false);
+    }
+  });
 
-</body>
-</html>
+  // Информативное уведомление для ссылок-заглушек соцсетей
+  const demoLinks = document.querySelectorAll('[data-demo-link]');
+  const demoToast = document.getElementById('demo-toast');
+
+  demoLinks.forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const label = link.getAttribute('data-demo-link');
+      demoToast.textContent = `Демо-ссылка: здесь откроется ${label}`;
+      clearTimeout(demoToast._timer);
+      demoToast._timer = setTimeout(() => {
+        demoToast.textContent = '';
+      }, 4000);
+    });
+  });
+
+  /* ------------------------------------------------------------------------
+     6. АККОРДЕОН ЧАСТЫХ ВОПРОСОВ (FAQ)
+     Раскрытие высоты обеспечивается CSS (grid-template-rows 0fr -> 1fr),
+     поэтому длинные ответы отображаются целиком без обрезки.
+     ------------------------------------------------------------------------ */
+  const faqItems = document.querySelectorAll('.faq-item');
+
+  faqItems.forEach(item => {
+    const trigger = item.querySelector('.faq-trigger');
+    if (!trigger) return;
+
+    trigger.addEventListener('click', () => {
+      const isOpen = item.classList.toggle('open');
+      trigger.setAttribute('aria-expanded', String(isOpen));
+    });
+  });
+});
